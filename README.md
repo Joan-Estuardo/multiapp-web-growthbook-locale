@@ -1,8 +1,8 @@
-# GrowthBook self-hosted — Multiapp Mobile
+# GrowthBook self-hosted — Multiapp (Mobile + Web)
 
-A zero-config local GrowthBook instance for the Multiapp mobile app: anyone who
+A zero-config local GrowthBook instance for the Multiapp mobile and web apps: anyone who
 clones this repo can start a fully provisioned GrowthBook (admin account,
-organization, feature flags, mobile SDK key) with two commands.
+organization, feature flags, mobile and web SDK keys) with two commands.
 
 ## Quick start
 
@@ -21,18 +21,46 @@ That's it. `make setup` starts the stack and provisions everything:
 | API          | http://localhost:3100                                         |
 | Admin email  | `admin@multiapp.local` (from `.env`)                          |
 | Admin pass   | `multiapp-local-2026` (from `.env`)                           |
-| SDK key      | printed by `make seed` (e.g. `sdk-…`) — use it as `GROWTHBOOK_SDK_KEY` |
+| Mobile SDK key | printed by `make seed` (e.g. `sdk-…`) — `GROWTHBOOK_SDK_KEY` |
+| Web SDK key  | printed by `make seed` — `NEXT_PUBLIC_GROWTHBOOK_CLIENT_KEY`   |
 
-The SDK key for your app is printed at the end of `make setup`. In your mobile
+The SDK keys for your apps are printed at the end of `make setup`. In your mobile
 app:
 
 ```ts
 const growthbook = new GrowthBook({
   apiHost: "http://localhost:3100",
-  clientKey: "<SDK key from make setup>",
+  clientKey: "<Mobile SDK key from make setup>",
   ...
 });
 ```
+
+### Web app (Next.js)
+
+`make seed` prints the web env vars; put them in the web app's `.env.local`
+(`NEXT_PUBLIC_*` is required to reach the browser):
+
+```sh
+NEXT_PUBLIC_GROWTHBOOK_API_HOST=http://localhost:3100
+NEXT_PUBLIC_GROWTHBOOK_CLIENT_KEY=<Web SDK key from make setup>
+```
+
+```ts
+import { GrowthBook } from "@growthbook/growthbook-react";
+const growthbook = new GrowthBook({
+  apiHost: process.env.NEXT_PUBLIC_GROWTHBOOK_API_HOST,
+  clientKey: process.env.NEXT_PUBLIC_GROWTHBOOK_CLIENT_KEY,
+});
+const maintenance = useFeatureIsOn("multiapp-web-maintenance-mode");
+```
+
+### Toggle web maintenance mode locally
+
+Set `"defaultValue": "true"` in
+`growthbook/flags/multiapp-web-maintenance-mode.json` and run `make seed` (or
+toggle it in the UI at http://localhost:3000). Revert to `"false"` and run
+`make seed` to turn it off. Flags tagged `web` are for the web app, `mobile`
+for mobile.
 
 ## Workflow
 
@@ -81,7 +109,8 @@ All values have dev-friendly defaults (see `.env.example`), so a plain clone
 works without touching anything. Override in your local `.env` if you want:
 
 - `GB_ADMIN_EMAIL` / `GB_ADMIN_PASSWORD` / `GB_ORG_NAME` — auto-provisioned admin
-- `GB_SDK_NAME` / `GB_SDK_LANGUAGE` — auto-created SDK connection
+- `GB_SDK_NAME` / `GB_SDK_LANGUAGE` — auto-created mobile SDK connection
+- `GB_WEB_SDK_NAME` / `GB_WEB_SDK_LANGUAGE` — auto-created web SDK connection
 - `JWT_SECRET` / `ENCRYPTION_KEY` / `MONGO_ROOT_PASSWORD` — service secrets
 
 > **Security note:** the committed defaults are intentionally weak **dev-only**
@@ -101,8 +130,8 @@ curl with no extra dependencies:
    `X-Organization` on all REST calls (required for JWT auth).
 4. Upserts every flag from `growthbook/flags/` via `POST /api/v1/features` /
    `POST /api/v1/features/:id`.
-5. Creates the SDK connection (`POST /api/v1/sdk-connections`) if missing and
-   prints the SDK key.
+5. Creates the mobile and web SDK connections
+   (`POST /api/v1/sdk-connections`) if missing and prints their keys.
 
 The GrowthBook image is pinned to a stable release tag (`5.0.0`) so every clone
 runs the same version. Bump it in `docker-compose.yml` when you want to update.

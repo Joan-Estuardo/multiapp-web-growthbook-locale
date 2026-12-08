@@ -1,0 +1,13 @@
+{
+  "id": "multiapp-web-maintenance-mode",
+  "valueType": "boolean",
+  "defaultValue": "false",
+  "description": "Put the web app in maintenance mode",
+  "tags": ["web"],
+  "environments": {
+    "production": {
+      "enabled": true,
+      "rules": []
+    }
+  }
+}

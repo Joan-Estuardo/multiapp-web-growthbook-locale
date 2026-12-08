@@ -7,7 +7,7 @@
 #     project via POST /api/auth/firsttime (first user becomes superAdmin)
 #   - On an existing install: falls back to POST /api/auth/login
 #   - Upserts every flag in growthbook/flags/*.json via the REST API
-#   - Ensures the mobile SDK connection exists and prints its SDK key
+#   - Ensures the mobile and web SDK connections exist and prints their keys
 #
 # Re-runs are safe: existing flags are updated, new ones are created.
 # =============================================================================
@@ -32,6 +32,8 @@ ADMIN_PASSWORD="${GB_ADMIN_PASSWORD:-multiapp-local-2026}"
 ORG_NAME="${GB_ORG_NAME:-MultiApp}"
 SDK_NAME="${GB_SDK_NAME:-Multiapp Mobile}"
 SDK_LANGUAGE="${GB_SDK_LANGUAGE:-react}"
+WEB_SDK_NAME="${GB_WEB_SDK_NAME:-Multiapp Web}"
+WEB_SDK_LANGUAGE="${GB_WEB_SDK_LANGUAGE:-react}"
 FLAGS_DIR="${GB_FLAGS_DIR:-$REPO_ROOT/growthbook/flags}"
 ENV_NAME="${GB_ENV_NAME:-production}"
 
@@ -183,40 +185,50 @@ done
 
 echo "Flags: $CREATED created, $UPDATED updated, $SKIPPED skipped."
 
-# --- 4. ensure the mobile SDK connection exists --------------------------------
-SDK_KEY=""
+# --- 4. ensure the SDK connections exist (mobile + web) ------------------------
 CONNECTIONS=$(curl -fsS -H "$AUTH" -H "$AUTH_ORG" "$GB_API/api/v1/sdk-connections" 2>/dev/null || echo '{"connections": []}')
-HAS_CONNECTION=$(py '
+
+# ensure_sdk <name> <language> — creates the connection if missing; prints its key on stdout
+ensure_sdk() {
+  local name="$1" language="$2" key has body resp
+  has=$(py '
 import json, sys
 d = json.loads(sys.argv[1])
 print(1 if any(c.get("name") == sys.argv[2] for c in d.get("connections", [])) else 0)' \
-  "$CONNECTIONS" "$SDK_NAME" || echo "0")
+    "$CONNECTIONS" "$name" || echo "0")
 
-if [[ "$HAS_CONNECTION" == "1" ]]; then
-  SDK_KEY=$(py '
+  if [[ "$has" == "1" ]]; then
+    key=$(py '
 import json, sys
 d = json.loads(sys.argv[1])
 for c in d.get("connections", []):
     if c.get("name") == sys.argv[2]:
         print(c.get("key", ""))
-        break' "$CONNECTIONS" "$SDK_NAME" || true)
-  echo "sdk connection '$SDK_NAME' already exists."
-else
-  SDK_BODY=$(py '
+        break' "$CONNECTIONS" "$name" || true)
+    echo "sdk connection '$name' already exists." >&2
+    echo "$key"
+    return 0
+  fi
+
+  body=$(py '
 import json, sys
 print(json.dumps({
   "name": sys.argv[1],
   "environment": sys.argv[2],
   "language": sys.argv[3],
-}))' "$SDK_NAME" "$ENV_NAME" "$SDK_LANGUAGE")
-  if RESP=$(curl -fsS -X POST -H "$AUTH" -H "$AUTH_ORG" -H 'Content-Type: application/json' \
-      -d "$SDK_BODY" "$GB_API/api/v1/sdk-connections" 2>/dev/null); then
-    SDK_KEY=$(py 'import json,sys; print(json.loads(sys.argv[1])["sdkConnection"].get("key",""))' "$RESP" || true)
-    echo "created sdk connection '$SDK_NAME'."
+}))' "$name" "$ENV_NAME" "$language")
+  if resp=$(curl -fsS -X POST -H "$AUTH" -H "$AUTH_ORG" -H 'Content-Type: application/json' \
+      -d "$body" "$GB_API/api/v1/sdk-connections" 2>/dev/null); then
+    key=$(py 'import json,sys; print(json.loads(sys.argv[1])["sdkConnection"].get("key",""))' "$resp" || true)
+    echo "created sdk connection '$name'." >&2
+    echo "$key"
   else
-    echo "warning: could not create SDK connection '$SDK_NAME' — create one in the UI if needed." >&2
+    echo "warning: could not create SDK connection '$name' — create one in the UI if needed." >&2
   fi
-fi
+}
+
+SDK_KEY=$(ensure_sdk "$SDK_NAME" "$SDK_LANGUAGE")
+WEB_SDK_KEY=$(ensure_sdk "$WEB_SDK_NAME" "$WEB_SDK_LANGUAGE")
 
 # --- 5. summary ------------------------------------------------------------------
 echo
@@ -226,7 +238,12 @@ echo "   UI       : $GB_UI"
 echo "   Email    : $ADMIN_EMAIL"
 echo "   Password : $ADMIN_PASSWORD"
 if [[ -n "$SDK_KEY" ]]; then
-  echo "   SDK key  : $SDK_KEY"
-  echo "             (use in your app as GROWTHBOOK_SDK_KEY / GROWTHBOOK_API_HOST=$GB_API)"
+  echo "   Mobile SDK key ($SDK_NAME): $SDK_KEY"
+fi
+if [[ -n "$WEB_SDK_KEY" ]]; then
+  echo "   Web SDK key    ($WEB_SDK_NAME): $WEB_SDK_KEY"
+  echo "   Web app .env.local:"
+  echo "     NEXT_PUBLIC_GROWTHBOOK_API_HOST=$GB_API"
+  echo "     NEXT_PUBLIC_GROWTHBOOK_CLIENT_KEY=$WEB_SDK_KEY"
 fi
 echo "======================================================================"
